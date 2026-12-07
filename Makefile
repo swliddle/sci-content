@@ -151,7 +151,7 @@ XSLT_CLEAN := npx tsx $(JOD_TOOLS)/xslt-cleanup.ts
         gc-ensign gc-ensign-build gc-ensign-load gc-ensign-rewrite \
         gc-ensign-es gc-ensign-es-build gc-ensign-es-load gc-ensign-es-rewrite \
         verse-sets $(JOD_VOLUME_TARGETS) \
-        publish db-init swap-tables indexer-deploy \
+        publish db-init rewrite swap-tables sync-staging indexer-deploy \
         mobile-content mobile-content-en mobile-content-es \
         mobile-core mobile-core-en mobile-core-es \
         mobile-core-deploy search-restart \
@@ -405,8 +405,14 @@ $(VERSE_STAMP)/calculate.stamp: $(VERSE_TOOLS)/calculate-verse-sets.ts $(LIB_SCR
 # Full pipeline:
 #   1. db-init         ensure talkbody2 / talkbody2_es tables exist
 #   2. all             stpjs + jod + gc-era + gc-ensign[-es] + verse-sets
-#   3. swap-tables     atomic RENAME: talkbody <-> talkbody2 (EN + ES in one stmt)
-#   4. indexer-deploy  ||  mobile-core  (run in parallel under -jN; mobile-core
+#   3. rewrite         processTalkBody: fill ProcessedText for every NULL row in
+#                      talkbody2 / talkbody2_es (stpjs, jod, gc-era loaders only
+#                      write Text; Django renders ProcessedText, so NULL → "None")
+#   4. swap-tables     atomic RENAME: talkbody <-> talkbody2 (EN + ES in one stmt);
+#                      refuses to run while any ProcessedText is still NULL;
+#                      then sync-staging copies the new live tables back into
+#                      talkbody2 / talkbody2_es (see sync-staging below)
+#   5. indexer-deploy  ||  mobile-core  (run in parallel under -jN; mobile-core
 #                      transitively builds mobile-content-{en,es} before packaging)
 #
 # search-restart is NOT part of `publish` (matches PUBLISH-ALL, which only
@@ -418,6 +424,7 @@ $(VERSE_STAMP)/calculate.stamp: $(VERSE_TOOLS)/calculate-verse-sets.ts $(LIB_SCR
 publish:
 	@$(MAKE) db-init
 	@$(MAKE) all
+	@$(MAKE) rewrite
 	@$(MAKE) swap-tables
 	@$(MAKE) indexer-deploy mobile-core
 	@echo "[publish] complete — run 'make search-restart' when ready to cut over"
@@ -430,15 +437,56 @@ $(PUBLISH_STAMP)/db-init.stamp: tools/db-init/TALKBODY2.sql
 	@$(MYSQL) < tools/db-init/TALKBODY2.sql > $(PUBLISH_LOG)/db-init.log 2>&1
 	@touch $@
 
+# Always rerun — independent of any corpus's stamps, because the loaders leave
+# ProcessedText NULL and only rows still NULL are touched (cheap when none are).
+rewrite: | node_modules
+	@mkdir -p $(PUBLISH_LOG)
+	@echo "[rewrite] processTalkBody → ProcessedText (talkbody2 + talkbody2_es)"
+	@npx tsx $(REWRITE_TOOLS)/process.ts --lang en > $(PUBLISH_LOG)/rewrite-en.log 2>&1
+	@npx tsx $(REWRITE_TOOLS)/process.ts --lang es > $(PUBLISH_LOG)/rewrite-es.log 2>&1
+
 # Always rerun — this is the production cutover step, not a cached computation.
 # Single RENAME TABLE with multiple pairs is atomic across all six renames.
+# Guard: never put a table live with NULL ProcessedText (the site shows "None").
 swap-tables:
 	@mkdir -p $(PUBLISH_LOG)
+	@n=$$(echo "SELECT (SELECT COUNT(*) FROM talkbody2 WHERE ProcessedText IS NULL) \
+	    + (SELECT COUNT(*) FROM talkbody2_es WHERE ProcessedText IS NULL);" | $(MYSQL) -N) \
+	    || { echo "[swap-tables] ABORT: could not check ProcessedText" >&2; exit 1; }; \
+	    if [ "$$n" != "0" ]; then \
+	        echo "[swap-tables] ABORT: $$n talkbody2[_es] rows have NULL ProcessedText — run 'make rewrite'" >&2; \
+	        exit 1; \
+	    fi
 	@echo "[swap-tables] atomic RENAME talkbody <-> talkbody2 (EN + ES)"
 	@echo "RENAME TABLE \
 	    talkbody TO talkbody1, talkbody2 TO talkbody, talkbody1 TO talkbody2, \
 	    talkbody_es TO talkbody1_es, talkbody2_es TO talkbody_es, talkbody1_es TO talkbody2_es;" \
 	    | $(MYSQL) > $(PUBLISH_LOG)/swap-tables.log 2>&1
+	@$(MAKE) --no-print-directory sync-staging
+
+# After a swap, talkbody2[_es] holds the *previous* live data. Loads are
+# incremental (per-corpus stamps), so any corpus not reloaded before the next
+# swap would revert to that older copy. Copy live → staging so staging always
+# starts as an exact copy of live. Staging is never read by the site, so
+# TRUNCATE + INSERT…SELECT is safe; rerun this target if it is interrupted.
+TALKBODY_COLS := TalkID, Text, ProcessedText, RawText, TagVector
+
+sync-staging:
+	@mkdir -p $(PUBLISH_LOG)
+	@echo "[sync-staging] copy live talkbody[_es] → talkbody2[_es]"
+	@printf '%s\n' \
+	    "TRUNCATE TABLE talkbody2;" \
+	    "INSERT INTO talkbody2 ($(TALKBODY_COLS)) SELECT $(TALKBODY_COLS) FROM talkbody;" \
+	    "TRUNCATE TABLE talkbody2_es;" \
+	    "INSERT INTO talkbody2_es ($(TALKBODY_COLS)) SELECT $(TALKBODY_COLS) FROM talkbody_es;" \
+	    | $(MYSQL) > $(PUBLISH_LOG)/sync-staging.log 2>&1
+	@d=$$(echo "SELECT ABS((SELECT COUNT(*) FROM talkbody) - (SELECT COUNT(*) FROM talkbody2)) \
+	    + ABS((SELECT COUNT(*) FROM talkbody_es) - (SELECT COUNT(*) FROM talkbody2_es));" | $(MYSQL) -N) \
+	    || { echo "[sync-staging] FAILED: could not verify row counts" >&2; exit 1; }; \
+	    if [ "$$d" != "0" ]; then \
+	        echo "[sync-staging] FAILED: staging row counts differ from live by $$d — rerun 'make sync-staging'" >&2; \
+	        exit 1; \
+	    fi
 
 indexer-deploy:
 	@mkdir -p $(PUBLISH_LOG)
@@ -603,9 +651,12 @@ help:
 	@echo "  verse-sets     recompute citation MinVerse/MaxVerse + citation_verse"
 	@echo ""
 	@echo "publish lifecycle (ports PUBLISH-ALL):"
-	@echo "  publish          db-init + all + swap-tables + (indexer-deploy || mobile-core)"
+	@echo "  publish          db-init + all + rewrite + swap-tables + (indexer-deploy || mobile-core)"
 	@echo "  db-init          load TALKBODY2.sql (create talkbody2 / talkbody2_es if absent)"
-	@echo "  swap-tables      atomic RENAME: talkbody <-> talkbody2 (EN + ES)"
+	@echo "  rewrite          processTalkBody → ProcessedText for NULL rows in talkbody2[_es]"
+	@echo "  swap-tables      atomic RENAME: talkbody <-> talkbody2 (EN + ES); aborts on NULL ProcessedText;"
+	@echo "                   then runs sync-staging"
+	@echo "  sync-staging     copy live talkbody[_es] → talkbody2[_es] so staging matches live"
 	@echo "  indexer-deploy   $(SCI_INDEXER_DIR)/DEPLOY"
 	@echo "  mobile-content       build+package mobile content sqlite (EN+ES)"
 	@echo "  mobile-content-{en,es}  per-lang build+package → $(MOBILE_OUT)/"
