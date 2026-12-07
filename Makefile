@@ -107,7 +107,10 @@ CORE_LUCENE_EN  ?= ../sci-search/lucene
 CORE_LUCENE_ES  ?= ../sci-search/lucene-es
 CORE_REMOTE_DIR ?= /var/www/scriptures-main
 # Single source of truth: tools/core/VERSION is also read by config.ts.
-CORE_VERSION    := $(shell cat tools/core/VERSION)
+# Bumping it must rebuild the mobile + core sqlite artifacts (their filenames
+# embed the version), so it is a prerequisite of both build stamps.
+CORE_VERSION_FILE := $(CORE_TOOLS)/VERSION
+CORE_VERSION    := $(shell cat $(CORE_VERSION_FILE))
 
 # Publish-lifecycle external tools.
 SCI_INDEXER_DIR ?= $(HOME)/projects/sci-lucene-indexer
@@ -151,7 +154,8 @@ XSLT_CLEAN := npx tsx $(JOD_TOOLS)/xslt-cleanup.ts
         publish db-init swap-tables indexer-deploy \
         mobile-content mobile-content-en mobile-content-es \
         mobile-core mobile-core-en mobile-core-es \
-        mobile-core-deploy search-restart
+        mobile-core-deploy search-restart \
+        process-talkbody verify-talkbody
 
 all: stpjs jod gc-era gc-ensign gc-ensign-es verse-sets
 
@@ -450,7 +454,7 @@ mobile-content-es: $(MOBILE_STAMP)/es/package.stamp
 # incremental rebuilds aren't forced to re-run the DB build every time.
 .SECONDARY: $(MOBILE_LANGS:%=$(MOBILE_STAMP)/%/build.stamp)
 
-$(MOBILE_STAMP)/%/build.stamp: $(MOBILE_TOOLS)/build.ts $(MOBILE_TOOLS)/sources.ts $(MOBILE_TOOLS)/config.ts $(LIB_SCRIPTS) | node_modules
+$(MOBILE_STAMP)/%/build.stamp: $(MOBILE_TOOLS)/build.ts $(MOBILE_TOOLS)/sources.ts $(MOBILE_TOOLS)/config.ts $(CORE_VERSION_FILE) $(LIB_SCRIPTS) | node_modules
 	@mkdir -p $(@D) $(MOBILE_OUT) $(MOBILE_LOG)
 	@echo "[mobile build $*] → $(MOBILE_OUT)/"
 	@MOBILE_OUT_DIR=$(MOBILE_OUT) \
@@ -488,7 +492,7 @@ mobile-core-es: $(CORE_STAMP)/es/package.stamp $(CORE_STAMP)/en/package.stamp
 # triggered directly, e.g. `make -j mobile-core-en mobile-core-es`).
 $(CORE_STAMP)/es/build.stamp: $(CORE_STAMP)/en/build.stamp
 
-$(CORE_STAMP)/%/build.stamp: $(CORE_TOOLS)/build.ts $(CORE_TOOLS)/config.ts $(CORE_SOURCES) $(LIB_SCRIPTS) | node_modules
+$(CORE_STAMP)/%/build.stamp: $(CORE_TOOLS)/build.ts $(CORE_TOOLS)/config.ts $(CORE_SOURCES) $(CORE_VERSION_FILE) $(LIB_SCRIPTS) | node_modules
 	@mkdir -p $(@D) $(CORE_OUT) $(CORE_LOG)
 	@echo "[core build $*] → $(CORE_OUT)/"
 	@CORE_OUT_DIR=$(CORE_OUT) \
@@ -532,6 +536,23 @@ search-restart:
 	@$(SCI_SEARCH_DIR)/CHECK_SCI_SEARCH > $(PUBLISH_LOG)/search-restart.log 2>&1
 
 # -----------------------------------------------------------------------------
+# sci2026 migration (phase 1: processedText generation)
+# -----------------------------------------------------------------------------
+
+process-talkbody: | node_modules
+	@mkdir -p $(LOG_ROOT)
+	@echo "[process-talkbody] generating processedText for talkBody and talkBodyTranslation"
+	@npx tsx tools/sci2026/process.ts \
+	    > $(LOG_ROOT)/process-talkbody.log 2>&1
+	@echo "[process-talkbody] complete — see $(LOG_ROOT)/process-talkbody.log"
+
+# Recompute rawText + tagVector from stored ProcessedText and diff against the
+# stored values (verifies the TS port matches the Java highlighter prep).
+# VERIFY_LIMIT=N checks only the first N rows per table.
+verify-talkbody: | node_modules
+	@npx tsx tools/sci2026/verify.ts
+
+# -----------------------------------------------------------------------------
 # help
 # -----------------------------------------------------------------------------
 
@@ -540,6 +561,9 @@ help:
 	@echo "  all            stpjs + jod + gc-era + gc-ensign + gc-ensign-es + verse-sets"
 	@echo "  test           run smoke tests (tests/citations)"
 	@echo "  clean          remove $(OUT_ROOT)/, $(STAMP_ROOT)/, $(LOG_ROOT)/"
+	@echo ""
+	@echo "sci2026 migration (phase 1):"
+	@echo "  process-talkbody  generate processedText for talkBody/talkBodyTranslation"
 	@echo ""
 	@echo "stpjs:"
 	@echo "  stpjs          build+load en+es"
