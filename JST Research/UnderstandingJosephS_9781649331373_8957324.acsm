@@ -1,0 +1,38 @@
+<fulfillmentToken fulfillmentType="loan" auth="user" xmlns="http://ns.adobe.com/adept">
+  <distributor>urn:uuid:f1227b83-f91b-4f30-9ae2-0f65ffeea9ac</distributor>
+  <operatorURL>https://acsepub.contentreserve.com/fulfillment</operatorURL>
+  <transaction>brighamyoung~201133-7227322-00008_ddcf2660-b3a3-4b94-89e7-eb219374ab27-410</transaction>
+  <purchase>2026-07-01T16:31:22-04:00</purchase>
+  <expiration>2026-07-01T22:31:22-04:00</expiration>
+  <resourceItemInfo>
+    <resource>urn:uuid:182d5562-bfb5-47b0-846e-f43ce435beef</resource>
+    <resourceItem>1</resourceItem>
+    <metadata>
+      <dc:title xmlns:dc="http://purl.org/dc/elements/1.1/">Understanding Joseph Smith's Translation of the Bible</dc:title>
+      <dc:creator xmlns:dc="http://purl.org/dc/elements/1.1/">Kent P. Jackson</dc:creator>
+      <dc:publisher xmlns:dc="http://purl.org/dc/elements/1.1/">Deseret Book Company</dc:publisher>
+      <dc:identifier xmlns:dc="http://purl.org/dc/elements/1.1/">urn:uuid:CA7E557D-9167-456F-AF76-006A870E06EB</dc:identifier>
+      <dc:format xmlns:dc="http://purl.org/dc/elements/1.1/">application/epub+zip</dc:format>
+      <dc:language xmlns:dc="http://purl.org/dc/elements/1.1/">ar-SA</dc:language>
+      <thumbnailURL></thumbnailURL>
+    </metadata>
+    <licenseToken>
+      <resource>urn:uuid:182d5562-bfb5-47b0-846e-f43ce435beef</resource>
+      <permissions>
+        <display>
+          <duration>437666</duration>
+        </display>
+        <excerpt>
+          <duration>437666</duration>
+        </excerpt>
+        <print>
+          <duration>437666</duration>
+        </print>
+        <play>
+          <duration>437666</duration>
+        </play>
+      </permissions>
+    </licenseToken>
+  </resourceItemInfo>
+  <hmac>VaJEmuUtVeyv5CGVkshC0PMA3YE=</hmac>
+</fulfillmentToken>
