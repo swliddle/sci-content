@@ -15,7 +15,7 @@ export interface CorpusLabels {
 
 // Citation-output style. Two pipelines produce two flag combinations that
 // never mix:
-//   "gc-era": HTML-escape & and U+2014 in ref text (legacy PHP behavior).
+//   "gc-era": HTML-escape &, < and > in ref text; dashes stay as UTF-8.
 //   "stpjs":  strip leading <?xml ... ?> and format verses ("1-2" → "1–2",
 //             "," → ", ").
 // Collapsed into one tag so corpus configs can't accidentally mix styles.
@@ -244,8 +244,7 @@ function htmlEntityEscape(s: string): string {
     return s
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/\u2014/g, "&mdash;");
+        .replace(/>/g, "&gt;");
 }
 
 function hasChapter(cite: CitationRow): boolean {
