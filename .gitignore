@@ -4,6 +4,7 @@
 .vscode/
 publish.out
 
+reports/
 node_modules/
 out/
 stamps/
